@@ -1,17 +1,18 @@
 import { useEffect } from 'react'
-import { Layout, Tabs, Button, Tooltip, Switch, theme as antdTheme } from 'antd'
+import { Layout, Tabs, Button, Tooltip, Dropdown, theme as antdTheme } from 'antd'
 import {
   Panel,
   PanelGroup,
   PanelResizeHandle,
 } from 'react-resizable-panels'
-import { BulbOutlined } from '@ant-design/icons'
+import { SettingOutlined } from '@ant-design/icons'
 import { useMarket, useAccount, useUI } from '../store'
 import KlineChart from '../components/KlineChart'
 import DepthPanel from '../components/DepthPanel'
 import OrderForm from '../components/OrderForm'
 import OrderTables from '../components/OrderTables'
 import ReplayConsole from '../components/ReplayConsole'
+import ErrorBoundary from '../components/ErrorBoundary'
 import { fetchSymbols } from '../api/http'
 
 const fmt = (s: string | undefined, digits = 2) => {
@@ -83,18 +84,32 @@ export default function Terminal() {
               </span>
             </>
           )}
-          <Tooltip title={upDown === 'cn' ? '涨跌配色：红涨绿跌（A股）' : '涨跌配色：绿涨红跌（国际）'}>
-            <Button size="small" onClick={() => setUpDown(upDown === 'cn' ? 'intl' : 'cn')}>
-              {upDown === 'cn' ? 'A股配色' : '国际配色'}
-            </Button>
-          </Tooltip>
-          <Tooltip title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
-            <Switch
-              checked={theme === 'dark'}
-              onChange={(dark) => setTheme(dark ? 'dark' : 'light')}
-              checkedChildren={<BulbOutlined />}
-              unCheckedChildren="☀"
-            />
+          <Tooltip title="配色设置">
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  {
+                    key: 'theme',
+                    label: (
+                      <div onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>{theme === 'dark' ? '切换浅色主题' : '切换深色主题'}</span>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'updown',
+                    label: (
+                      <div onClick={() => setUpDown(upDown === 'cn' ? 'intl' : 'cn')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>{upDown === 'cn' ? '涨跌配色：国际（绿涨红跌）' : '涨跌配色：A股（红涨绿跌）'}</span>
+                      </div>
+                    ),
+                  },
+                ],
+              }}
+            >
+              <Button size="small" icon={<SettingOutlined />}>配色</Button>
+            </Dropdown>
           </Tooltip>
           <ReplayConsole />
         </div>
@@ -106,7 +121,9 @@ export default function Terminal() {
             <PanelGroup direction="horizontal" style={{ height: '100%' }}>
               <Panel defaultSize={70} minSize={40}>
                 <div style={{ height: '100%', background: bg, borderRadius: 6, padding: 8 }}>
-                  <KlineChart symbol={active} theme={theme} upColor={upColor} downColor={downColor} />
+                  <ErrorBoundary>
+                    <KlineChart symbol={active} theme={theme} upColor={upColor} downColor={downColor} />
+                  </ErrorBoundary>
                 </div>
               </Panel>
               <PanelResizeHandle style={{ width: 8 }} />

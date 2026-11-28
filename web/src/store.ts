@@ -29,6 +29,7 @@ interface MarketState {
   setActive: (s: string) => void
   setPeriod: (p: string) => void
   appendBar: (q: QuoteEvent, period: string) => void
+  appendBars: (qs: QuoteEvent[], period: string) => void
   setDepth: (d: DepthEvent) => void
   appendTrade: (t: TradeEvent) => void
   loadDepth: (symbol: string) => Promise<void>
@@ -77,6 +78,40 @@ export const useMarket = create<MarketState>((set, get) => ({
         ...st,
         bars: { ...st.bars, [key]: bars },
         lastPrice: { ...st.lastPrice, [q.symbol]: q.close },
+      }
+    })
+  },
+  appendBars: (qs, period) => {
+    if (qs.length === 0) return
+    if (period !== '1m') return
+    set((st) => {
+      const sym = qs[0].symbol
+      const key = `${sym}@1m`
+      const bars = st.bars[key] ? [...st.bars[key]] : []
+      for (const q of qs) {
+        const bar: Bar = {
+          time: q.time,
+          open: q.open,
+          high: q.high,
+          low: q.low,
+          close: q.close,
+          volume: q.volume,
+        }
+        const last = bars[bars.length - 1]
+        if (last && last.time === bar.time) {
+          bars[bars.length - 1] = bar
+        } else if (last && bar.time < last.time) {
+          bars.length = 0
+          bars.push(bar)
+        } else {
+          bars.push(bar)
+          if (bars.length > 2000) bars.shift()
+        }
+      }
+      return {
+        ...st,
+        bars: { ...st.bars, [key]: bars },
+        lastPrice: { ...st.lastPrice, [sym]: qs[qs.length - 1].close },
       }
     })
   },
@@ -181,12 +216,31 @@ export const useUI = create<UIPrefsState>((set) => ({
 
 // ==================== 事件分发 ====================
 
+// quote 事件节流：100ms 合并一批，64x 回放时避免每 tick 触发一次重绘（降低 CPU）
+// 每个 symbol 按顺序存数组，flush 时逐根追加（保留分钟连续性，防丢根）
+const quoteBuffer: Record<string, QuoteEvent[]> = {}
+let quoteFlushTimer: ReturnType<typeof setTimeout> | null = null
+const QUOTE_FLUSH_MS = 120
+
+function flushQuotes() {
+  quoteFlushTimer = null
+  const batch = { ...quoteBuffer }
+  for (const k in quoteBuffer) delete quoteBuffer[k]
+  const symbols = Object.keys(batch)
+  if (symbols.length === 0) return
+  for (const sym of symbols) {
+    useMarket.getState().appendBars(batch[sym], '1m')
+  }
+}
+
 export function dispatchEvent(msg: any) {
   switch (msg.type) {
     case 'quote': {
       const q = msg as QuoteEvent
-      // 只有 1m 事件直接追加；5m/15m 由组件基于 1m 聚合
-      useMarket.getState().appendBar(q, '1m')
+      ;(quoteBuffer[q.symbol] ||= []).push(q)
+      if (!quoteFlushTimer) {
+        quoteFlushTimer = setTimeout(flushQuotes, QUOTE_FLUSH_MS)
+      }
       break
     }
     case 'depth': {

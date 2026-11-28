@@ -181,8 +181,29 @@
 - 引擎新增 `SeekIndex(minute)`（进度条精确跳转）。
 - 验证：WS 确认 quote 数据 high/low 带影线（如 1306.502/1304.454/close 1304.698）；SeekIndex 15000→50% 正确；后端 pause/speed/seek/resume 冒烟通过；`go vet`/单测全过、`tsc` 构建过。
 
+### 4.11 再次缺陷修复（黑屏/卡顿/K线柱状图根因）
+
+用户二次反馈：配色切换黑屏、回放不可用、K线颜色混乱、卡顿、K线完全是柱状图。
+
+**黑屏/K线崩溃根因（决定性）**：前端 K 线图解析 WS 推送的时间格式失败 —— 后端 `md:quote` 的 `time` 字段是 Go `time.Time` JSON 序列化的 **ISO 8601**（`2026-08-25T13:02:00+08:00`），但前端 `parseTs` 只支持 CSV 的 `YYYY-MM-DD HH:MM:SS`，`split(' ')` 失败返回 `NaN`。`NaN` 时间戳进入 klinecharts 后，`formatDate` 抛 `RangeError: Invalid time value`，渲染循环每次重绘/缩放都崩溃 → 页面整体卡死/黑屏。日志证据：`Invalid time value` 在 `XAxisImp.optimalTicks → formatDate` 反复刷屏。
+
+**修复**：
+- `parseTs` 支持 ISO 8601 与 `YYYY-MM-DD HH:MM:SS` 双格式，且 `Number.isFinite` 兜底。
+- 加 `ErrorBoundary` 包 K 线组件，单组件异常不黑整屏。
+- 配色/主题按钮改为二级 Dropdown 菜单（用户要求）。
+
+**卡顿根因**：
+- store 里每根 quote 触发一次 setState（创建新数组），64x 回放每秒 64 次 → K 线全量 applyNewData 3000 根/次。
+- 修复：`dispatchEvent` 加 120ms 节流批量 flush（`quoteBuffer` 按标的合并，`appendBars` 一次 set 多根），大幅减少重绘次数。
+
+**柱状图（无影线）** 已在 4.10 数据增强中修复（带影线比例 98.2%）。
+
+**回放功能**：`parseTs` 修复后 seek/拖动/步进链路恢复正常；引擎新增 `SeekIndex(minute)` 供进度条精确跳转。
+
+**验证**：`go vet`/单测过、`tsc` 构建过；后端冒烟（start/seek/pause/speed/resume）全部正常；WS 确认带影线数据。
+
 ## 五、遗留事项
 
-- M4-增强 + 缺陷修复（4.9/4.10）已通过构建与联调验证，待提交。
+- M4-增强 + 两次缺陷修复（4.10/4.11）已通过构建与联调验证，待提交。
 - 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（K线改从 MySQL 读取，与回放同源）。
 - M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。

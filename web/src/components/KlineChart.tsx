@@ -19,26 +19,30 @@ interface Props {
 
 // 按周期聚合 1m K线：5m/15m 由前端聚合（fa.md §5.3，保证回放源单一）
 function aggregate(bars: Bar[], ms: number): KLineData[] {
+  const toK = (b: Bar): KLineData => ({
+    timestamp: parseTs(b.time),
+    open: +b.open,
+    high: +b.high,
+    low: +b.low,
+    close: +b.close,
+    volume: +b.volume,
+  })
   if (ms === 60_000) {
-    return bars.map((b) => ({
-      timestamp: parseTs(b.time),
-      open: +b.open,
-      high: +b.high,
-      low: +b.low,
-      close: +b.close,
-      volume: +b.volume,
-    }))
+    return bars.map(toK)
   }
   const out: KLineData[] = []
   let cur: KLineData | null = null
   for (const b of bars) {
     const ts = parseTs(b.time)
+    if (!Number.isFinite(ts)) continue
     const start = Math.floor(ts / ms) * ms
     if (!cur) {
-      cur = { timestamp: start, open: +b.open, high: +b.high, low: +b.low, close: +b.close, volume: +b.volume }
+      cur = toK(b)
+      cur.timestamp = start
     } else if (start !== cur.timestamp) {
       out.push(cur)
-      cur = { timestamp: start, open: +b.open, high: +b.high, low: +b.low, close: +b.close, volume: +b.volume }
+      cur = toK(b)
+      cur.timestamp = start
     } else {
       cur.high = Math.max(cur.high, +b.high)
       cur.low = Math.min(cur.low, +b.low)
@@ -50,10 +54,15 @@ function aggregate(bars: Bar[], ms: number): KLineData[] {
   return out
 }
 
-// "2026-05-28 09:31:00" (+08:00) -> epoch ms
+// 时间戳解析：支持 "YYYY-MM-DD HH:MM:SS"（CSV/静态数据）和 ISO8601（WS推送的time.Time）
 function parseTs(s: string): number {
-  const [d, t] = s.split(' ')
-  return new Date(`${d}T${t}+08:00`).getTime()
+  if (!s) return NaN
+  if (s.includes('T')) {
+    const t = new Date(s).getTime()
+    return Number.isFinite(t) ? t : NaN
+  }
+  const t = new Date(s.replace(' ', 'T') + '+08:00').getTime()
+  return Number.isFinite(t) ? t : NaN
 }
 
 function makeStyles(theme: 'light' | 'dark', upColor: string, downColor: string): Styles {
@@ -102,9 +111,6 @@ function makeStyles(theme: 'light' | 'dark', upColor: string, downColor: string)
 export default function KlineChart({ symbol, theme, upColor, downColor }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const chartRef = useRef<Chart | null>(null)
-  const knownLenRef = useRef(0)
-  const periodRef = useRef('')
-  const symbolRef = useRef('')
   const bars = useMarket((s) => s.bars[`${symbol}@1m`])
   const period = useMarket((s) => s.period)
   const periodMs = useMemo(() => PERIODS.find((p) => p.key === period)?.ms ?? 60_000, [period])
@@ -131,40 +137,14 @@ export default function KlineChart({ symbol, theme, upColor, downColor }: Props)
     chartRef.current?.setStyles(makeStyles(theme, upColor, downColor))
   }, [theme, upColor, downColor])
 
-  // 行情推进时增量追加，切换周期/标的时全量重绘（避免每次tick全量重算导致卡顿）
-  const barCount = bars?.length || 0
+  // 数据变更：全量重绘（回放节奏 1~60s/bar，性能足够）
   useEffect(() => {
     const chart = chartRef.current
-    if (!chart || !bars || barCount === 0) return
-    const full = aggregate(bars, periodMs)
-    const n = full.length
-    if (symbolRef.current !== symbol) {
-      // 切换标的：强制全量重绘
-      symbolRef.current = symbol
-      knownLenRef.current = 0
-    }
-    if (periodRef.current !== period) {
-      // 周期切换：全量重绘（聚合长度重新从0累计）
-      periodRef.current = period
-      knownLenRef.current = 0
-    }
-    if (knownLenRef.current === 0 || n < knownLenRef.current) {
-      // 全量（首次 / seek回退 / 重置）
-      chart.applyNewData(full, false)
-      knownLenRef.current = n
-      return
-    }
-    if (n === knownLenRef.current) {
-      // 同长度：末根可能被更新（seek/修正），替换末根
-      const last = full[n - 1]
-      if (last) chart.updateData(last)
-      return
-    }
-    const tail = full.slice(knownLenRef.current)
-    for (const k of tail) chart.updateData(k)
-    knownLenRef.current = n
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bars, periodMs, period, barCount])
+    if (!chart || !bars) return
+    const data = aggregate(bars, periodMs).filter((k) => Number.isFinite(k.timestamp))
+    if (data.length === 0) return
+    chart.applyNewData(data, false)
+  }, [bars, periodMs])
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
