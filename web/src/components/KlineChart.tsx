@@ -75,7 +75,18 @@ function makeStyles(theme: 'light' | 'dark', upColor: string, downColor: string)
       vertical: { color: 'transparent' },
     },
     candle: {
-      bar: { upColor, downColor, noChangeColor: '#888888', upBorderColor: upColor, downBorderColor: downColor },
+      bar: {
+        upColor,
+        downColor,
+        noChangeColor: '#888888',
+        upBorderColor: upColor,
+        downBorderColor: downColor,
+        noChangeBorderColor: '#888888',
+        // 影线颜色必须与实体一致（klinecharts 默认 wick 颜色是 green/red 国际配色，与A股相反）
+        upWickColor: upColor,
+        downWickColor: downColor,
+        noChangeWickColor: '#888888',
+      },
       priceMark: { last: { upColor, downColor } },
       tooltip: {
         text: { color: theme === 'dark' ? '#d0d0d0' : '#24292f' },
@@ -115,10 +126,11 @@ export default function KlineChart({ symbol, theme, upColor, downColor }: Props)
   const period = useMarket((s) => s.period)
   const periodMs = useMemo(() => PERIODS.find((p) => p.key === period)?.ms ?? 60_000, [period])
 
-  // 初始化
+  // 初始化与重建（主题/配色变化时重建 chart，保证样式立即生效）
   useEffect(() => {
-    if (!ref.current) return
-    const chart = init(ref.current, {
+    const el = ref.current
+    if (!el) return
+    const chart = init(el, {
       locale: 'zh-CN',
       styles: makeStyles(theme, upColor, downColor),
     })
@@ -126,25 +138,26 @@ export default function KlineChart({ symbol, theme, upColor, downColor }: Props)
     chart?.createIndicator('MA', false, { id: 'candle_pane' })
     chart?.createIndicator('VOL', false, { id: 'pane_vol' })
     return () => {
-      dispose(chart as any)
+      dispose(el)
       chartRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [theme, upColor, downColor])
 
-  // 主题/配色变更
+  // 主题/配色变更（重建 chart 后 setStyles 兜底；重建 effect 已重建时此 effect 因同 deps 顺序）
   useEffect(() => {
     chartRef.current?.setStyles(makeStyles(theme, upColor, downColor))
   }, [theme, upColor, downColor])
 
   // 数据变更：全量重绘（回放节奏 1~60s/bar，性能足够）
+  // 主题/配色变化时 chart 会被重建为空，因此数据 effect 也要随之重跑
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || !bars) return
     const data = aggregate(bars, periodMs).filter((k) => Number.isFinite(k.timestamp))
     if (data.length === 0) return
     chart.applyNewData(data, false)
-  }, [bars, periodMs])
+  }, [bars, periodMs, theme, upColor, downColor])
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

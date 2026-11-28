@@ -202,8 +202,20 @@
 
 **验证**：`go vet`/单测过、`tsc` 构建过；后端冒烟（start/seek/pause/speed/resume）全部正常；WS 确认带影线数据。
 
+### 4.12 K线影线颜色与配色切换失效
+
+用户反馈：K线虚线（影线）与实线（蜡烛体）颜色相反、更改涨跌配色没用。
+
+**影线颜色相反根因**：klinecharts v9 蜡烛影线的默认配色是 `upWickColor: green / downWickColor: red`（国际配色），而我只覆盖了实体颜色 `upColor/downColor`，影线字段未设置 → 深合并后影线保持默认绿涨红跌，与实体红涨绿跌相反。
+**修复**：`makeStyles` 补齐 `upWickColor/downWickColor/noChangeWickColor` 及 `noChangeBorderColor`，与实体颜色一致。
+
+**配色切换无效根因**：klinecharts 的 `setStyles` 深合并不保证所有蜡烛样式即时刷新。
+**修复**：主题/配色变化时直接 `dispose` + `init` 重建图表实例（低频操作，代价可忽略），并修 dispose 参数为 DOM 元素（原传 Chart 对象可能误判）。
+
+**验证**：go vet/单测过；tsc 构建过；后端回放继续推进（64x 从 13:54→13:57）。
+
 ## 五、遗留事项
 
-- M4-增强 + 两次缺陷修复（4.10/4.11）已通过构建与联调验证，待提交。
+- M4-增强 + 三次缺陷修复（4.10/4.11/4.12）已通过构建与联调验证，待提交。
 - 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（K线改从 MySQL 读取，与回放同源）。
 - M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。
