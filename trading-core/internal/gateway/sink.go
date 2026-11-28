@@ -7,6 +7,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"simtrade/trading-core/internal/account"
+	"simtrade/trading-core/internal/bus"
 	"simtrade/trading-core/internal/match"
 	"simtrade/trading-core/internal/store"
 )
@@ -45,31 +46,67 @@ func (p *PriceRegistry) Snapshot() map[string]decimal.Decimal {
 	return out
 }
 
-// EventPipeline 撮合事件出口：更新最新价、订单/成交流水落库、账户快照落库
+// EventPipeline 撮合事件出口：更新最新价、订单/成交流水落库、账户快照落库、事件广播
 type EventPipeline struct {
 	repo   *store.Repo
 	prices *PriceRegistry
 	acc    *account.Service
+	bus    *bus.Pusher
 	userID int64
 }
 
-func NewEventPipeline(repo *store.Repo, prices *PriceRegistry, acc *account.Service, userID int64) *EventPipeline {
-	return &EventPipeline{repo: repo, prices: prices, acc: acc, userID: userID}
+func NewEventPipeline(repo *store.Repo, prices *PriceRegistry, acc *account.Service,
+	pusher *bus.Pusher, userID int64) *EventPipeline {
+	return &EventPipeline{repo: repo, prices: prices, acc: acc, bus: pusher, userID: userID}
 }
 
 func (e *EventPipeline) OnTrade(t *match.Trade) {
 	e.prices.Set(t.Symbol, t.Price)
 	e.repo.OnTrade(t)
+	e.bus.PublishTrade(t)
 	e.saveAccount()
 }
 
 func (e *EventPipeline) OnOrderUpdate(ev *match.OrderEvent) {
 	e.repo.OnOrderUpdate(ev)
+	e.bus.PublishOrderUpdate(ev.Order.Symbol, ev.Order, ev.FillQty)
 	e.saveAccount()
 }
 
 func (e *EventPipeline) saveAccount() {
-	if err := e.repo.SaveAccount(e.userID, e.acc.Snapshot()); err != nil {
+	snap := e.acc.Snapshot()
+	if err := e.repo.SaveAccount(e.userID, snap); err != nil {
 		log.Printf("[gateway] 账户快照落库失败: %v", err)
+		return
+	}
+	e.bus.PublishAccount(accountPayload(snap, e.prices))
+}
+
+// accountPayload 组装账户广播载荷（含最新价估值/浮盈）
+func accountPayload(snap account.Snapshot, prices *PriceRegistry) bus.AccountSnapshotPayload {
+	positions := make([]bus.PositionPayload, 0, len(snap.Positions))
+	mv := decimal.Zero
+	lastPrices := prices.Snapshot()
+	for i := range snap.Positions {
+		p := &snap.Positions[i]
+		last := lastPrices[p.Symbol]
+		if last.IsZero() {
+			last = p.AvgCost
+		}
+		val := last.Mul(decimal.NewFromInt(p.Qty))
+		mv = mv.Add(val)
+		positions = append(positions, bus.PositionPayload{
+			Symbol: p.Symbol, Qty: p.Qty, AvailableQty: p.AvailableQty(),
+			AvgCost: p.AvgCost, LastPrice: last,
+			FloatPnl: last.Sub(p.AvgCost).Mul(decimal.NewFromInt(p.Qty)),
+			RealizedPnl: p.RealizedPnl, MarketValue: val,
+		})
+	}
+	return bus.AccountSnapshotPayload{
+		Available:   snap.Available,
+		Frozen:      snap.Frozen,
+		MarketValue: mv,
+		TotalAsset:  snap.Available.Add(snap.Frozen).Add(mv),
+		Positions:   positions,
 	}
 }

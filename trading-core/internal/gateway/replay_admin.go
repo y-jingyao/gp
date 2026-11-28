@@ -1,0 +1,90 @@
+package gateway
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"simtrade/trading-core/internal/bus"
+	"simtrade/trading-core/internal/replay"
+)
+
+// ReplayAdmin 回放管理接口（后台演示专用，普通交易界面不暴露入口）
+// 路由前缀 /admin，需 X-Admin-Token 鉴权
+type ReplayAdmin struct {
+	engine   *replay.Engine
+	pusher   *bus.Pusher
+	adminTok string
+}
+
+func NewReplayAdmin(engine *replay.Engine, pusher *bus.Pusher, adminToken string) *ReplayAdmin {
+	return &ReplayAdmin{engine: engine, pusher: pusher, adminTok: adminToken}
+}
+
+func (a *ReplayAdmin) auth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetHeader("X-Admin-Token") != a.adminTok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"code": http.StatusUnauthorized, "message": "管理密钥无效", "data": nil,
+			})
+		}
+	}
+}
+
+// Routes 注册回放管理路由
+func (a *ReplayAdmin) Routes(r *gin.Engine) {
+	admin := r.Group("/admin", a.auth())
+	{
+		admin.POST("/replay/start", a.start)
+		admin.POST("/replay/pause", a.pause)
+		admin.POST("/replay/resume", a.resume)
+		admin.POST("/replay/speed", a.setSpeed)
+		admin.POST("/replay/reset", a.reset)
+		admin.GET("/replay/status", a.status)
+	}
+}
+
+type replayReq struct {
+	Speed int `json:"speed"`
+}
+
+func (a *ReplayAdmin) start(c *gin.Context) {
+	var req replayReq
+	_ = c.ShouldBindJSON(&req)
+	if req.Speed > 0 {
+		a.engine.SetSpeed(req.Speed)
+	}
+	st := a.engine.StartReplay()
+	a.pusher.PublishReplayStatus(a.engine.Status())
+	ok(c, st)
+}
+
+func (a *ReplayAdmin) pause(c *gin.Context) {
+	st := a.engine.Pause()
+	a.pusher.PublishReplayStatus(a.engine.Status())
+	ok(c, st)
+}
+
+func (a *ReplayAdmin) resume(c *gin.Context) {
+	st := a.engine.Resume()
+	a.pusher.PublishReplayStatus(a.engine.Status())
+	ok(c, st)
+}
+
+func (a *ReplayAdmin) setSpeed(c *gin.Context) {
+	var req replayReq
+	_ = c.ShouldBindJSON(&req)
+	sp := a.engine.SetSpeed(req.Speed)
+	a.pusher.PublishReplayStatus(a.engine.Status())
+	ok(c, sp)
+}
+
+func (a *ReplayAdmin) reset(c *gin.Context) {
+	st := a.engine.ResetReplay()
+	a.pusher.PublishReplayStatus(a.engine.Status())
+	ok(c, st)
+}
+
+func (a *ReplayAdmin) status(c *gin.Context) {
+	ok(c, a.engine.Status())
+}

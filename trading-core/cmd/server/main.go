@@ -4,10 +4,14 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"simtrade/trading-core/internal/account"
+	"simtrade/trading-core/internal/bus"
 	"simtrade/trading-core/internal/config"
 	"simtrade/trading-core/internal/gateway"
 	"simtrade/trading-core/internal/match"
@@ -45,7 +49,13 @@ func main() {
 		codes = append(codes, s.Code)
 	}
 
-	// 启动恢复：未终结订单视为撤销、冻结回归可用、持仓重建
+	// 事件总线（Redis Pub/Sub）
+	pusher, err := bus.NewPusher(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
+	if err != nil {
+		log.Fatalf("初始化Redis事件总线失败: %v", err)
+	}
+
+	// 启动恢复
 	if err := repo.RecoverAccount(defaultUserID); err != nil {
 		log.Fatalf("账户恢复失败: %v", err)
 	}
@@ -71,29 +81,80 @@ func main() {
 		}
 	}
 
-	// 撮合引擎 + 事件管道（最新价/落库/账户快照）
+	// 撮合引擎 + 事件管道
 	prices := gateway.NewPriceRegistry()
-	pipeline := gateway.NewEventPipeline(repo, prices, accSvc, defaultUserID)
+	pipeline := gateway.NewEventPipeline(repo, prices, accSvc, pusher, defaultUserID)
 	engine := match.NewEngine(codes, accSvc, pipeline, cfg.Market.SimLiquidity)
 
-	// 冷启动：用CSV首行收盘价播种最新价，保证仿真对手盘在回放启动前可用
-	if seeds, err := replay.SeedLastPrices(cfg.Replay.CSVDir, codes); err != nil {
-		log.Printf("警告: 最新价播种失败(市价单/仿真对手盘暂不可用): %v", err)
-	} else {
-		for symbol, price := range seeds {
-			engine.UpdateLastPrice(symbol, price)
-			prices.Set(symbol, price)
-		}
-		log.Printf("最新价播种完成: %v", seeds)
+	// 加载行情数据（回放引擎；也用于冷启动播种最新价）
+	bars, timeline, err := replay.Load(cfg.Replay.CSVDir, codes)
+	if err != nil {
+		log.Fatalf("加载行情数据失败: %v", err)
 	}
+	for _, sym := range codes {
+		if len(bars[sym]) > 0 {
+			first := bars[sym][0]
+			engine.UpdateLastPrice(sym, first.Close)
+			prices.Set(sym, first.Close)
+		}
+	}
+
+	// WebSocket Hub（事件总线本地出口）
+	hub := gateway.NewHub()
+	pusher.SetLocalHandler(hub.Publish)
+
+	// 回放引擎：K线->撮合最新价+总线广播；tick->盘口广播；重置/完成->状态广播
+	replayHandlers := replay.Handlers{
+		OnQuote: func(symbol string, bar replay.Bar) {
+			engine.UpdateLastPrice(symbol, bar.Close)
+			prices.Set(symbol, bar.Close)
+			pusher.PublishQuote(symbol, bar)
+		},
+		OnTick: func(t time.Time) {
+			for _, sym := range codes {
+				bids, asks, err := engine.Depth(sym, 5)
+				if err == nil {
+					pusher.PublishDepth(sym, bids, asks)
+				}
+			}
+		},
+		OnReset: func() {
+			pusher.PublishReplayStatus(replay.Progress{State: replay.StateIdle})
+			// 重新播种最新价（保证市价单可用）
+			for _, sym := range codes {
+				if len(bars[sym]) > 0 {
+					engine.UpdateLastPrice(sym, bars[sym][0].Close)
+					prices.Set(sym, bars[sym][0].Close)
+				}
+			}
+		},
+		OnFinished: func() {
+			pusher.PublishReplayStatus(replay.Progress{State: replay.StateFinished})
+		},
+	}
+	replayEngine := replay.NewEngine(bars, timeline, replayHandlers)
+	replayEngine.Start()
 
 	// HTTP网关
 	app := gateway.NewApp(engine, accSvc, repo, prices, symbols, defaultUserID)
+	replayAdmin := gateway.NewReplayAdmin(replayEngine, pusher, cfg.Server.AdminToken)
+
 	r := gin.Default()
 	r.GET("/healthz", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	r.GET("/ws", func(c *gin.Context) {
+		syms := strings.Split(c.DefaultQuery("symbols", ""), ",")
+		clean := make([]string, 0, len(syms))
+		for _, s := range syms {
+			if s = strings.TrimSpace(s); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		hub.ServeWS(c.Writer, c.Request, clean)
 	})
 	app.Routes(r)
+	replayAdmin.Routes(r)
 
 	log.Printf("trading-core 启动于 :%d，标的: %v", cfg.Server.Port, codes)
 	if err := r.Run(fmt.Sprintf(":%d", cfg.Server.Port)); err != nil {
