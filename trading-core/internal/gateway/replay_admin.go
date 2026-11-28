@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,6 +40,7 @@ func (a *ReplayAdmin) Routes(r *gin.Engine) {
 		admin.POST("/replay/pause", a.pause)
 		admin.POST("/replay/resume", a.resume)
 		admin.POST("/replay/speed", a.setSpeed)
+		admin.POST("/replay/seek", a.seek)
 		admin.POST("/replay/reset", a.reset)
 		admin.GET("/replay/status", a.status)
 	}
@@ -77,6 +79,35 @@ func (a *ReplayAdmin) setSpeed(c *gin.Context) {
 	sp := a.engine.SetSpeed(req.Speed)
 	a.pusher.PublishReplayStatus(a.engine.Status())
 	ok(c, sp)
+}
+
+type seekReq struct {
+	Time string `json:"time"` // "2006-01-02 15:04:05" Asia/Shanghai
+}
+
+func (a *ReplayAdmin) seek(c *gin.Context) {
+	var req seekReq
+	if err := c.ShouldBindJSON(&req); err != nil || req.Time == "" {
+		fail(c, http.StatusBadRequest, "缺少time参数(2006-01-02 15:04:05)")
+		return
+	}
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "时区加载失败")
+		return
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", req.Time, loc)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "时间格式非法: "+req.Time)
+		return
+	}
+	prog, err := a.engine.Seek(t)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	a.pusher.PublishReplayStatus(prog)
+	ok(c, prog)
 }
 
 func (a *ReplayAdmin) reset(c *gin.Context) {

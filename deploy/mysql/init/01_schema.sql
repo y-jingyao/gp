@@ -74,6 +74,19 @@ CREATE TABLE IF NOT EXISTS replay_state (
     updated_at   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='回放状态（单行）';
 
+CREATE TABLE IF NOT EXISTS kline_bars (
+    id       BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    symbol   VARCHAR(16)  NOT NULL COMMENT '标的代码',
+    ts       DATETIME     NOT NULL COMMENT 'K线时间（Asia/Shanghai）',
+    open     DECIMAL(12,3) NOT NULL,
+    high     DECIMAL(12,3) NOT NULL,
+    low      DECIMAL(12,3) NOT NULL,
+    close    DECIMAL(12,3) NOT NULL,
+    volume   INT UNSIGNED NOT NULL DEFAULT 0,
+    UNIQUE KEY uk_kline_symbol_ts (symbol, ts),
+    KEY idx_kline_ts (ts)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='历史1分钟K线（回放/回测统一数据源，源自CSV导入）';
+
 -- 初始账户：单用户，100万仿真资金
 INSERT INTO accounts (user_id, available, frozen)
 SELECT 1, 1000000.000, 0

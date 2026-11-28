@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/driver/mysql"
@@ -146,4 +147,43 @@ func (r *Repo) LoadPositions(userID int64) ([]PositionModel, error) {
 	}
 	var list []PositionModel
 	return list, r.db.Where("account_id = ? AND qty > 0", accID).Find(&list).Error
+}
+
+// LoadKlines 加载标的全量1分钟K线（升序），用于回放引擎启动
+func (r *Repo) LoadKlines(symbol string) ([]KlineBar, error) {
+	var rows []KlineModel
+	if err := r.db.Where("symbol = ?", symbol).Order("ts ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]KlineBar, 0, len(rows))
+	for i := range rows {
+		out = append(out, KlineBar{
+			Ts: rows[i].Ts, Open: rows[i].Open, High: rows[i].High,
+			Low: rows[i].Low, Close: rows[i].Close, Volume: rows[i].Volume,
+		})
+	}
+	return out, nil
+}
+
+// LoadKlinesWindow 加载标的 [from, to] 区间K线（升序），seek/追加用
+func (r *Repo) LoadKlinesWindow(symbol string, from, to time.Time) ([]KlineBar, error) {
+	var rows []KlineModel
+	q := r.db.Where("symbol = ?", symbol).Order("ts ASC")
+	if !from.IsZero() {
+		q = q.Where("ts >= ?", from)
+	}
+	if !to.IsZero() {
+		q = q.Where("ts <= ?", to)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]KlineBar, 0, len(rows))
+	for i := range rows {
+		out = append(out, KlineBar{
+			Ts: rows[i].Ts, Open: rows[i].Open, High: rows[i].High,
+			Low: rows[i].Low, Close: rows[i].Close, Volume: rows[i].Volume,
+		})
+	}
+	return out, nil
 }

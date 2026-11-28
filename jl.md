@@ -22,7 +22,8 @@
 | M3-修复 | 倍速调节即时生效 + MySQL 字符集修复 | `f5dc4ea` | ✅ |
 | M3-审查修复 | 计时器非阻塞排空 + 去重复二分查找 | `206596e` | ✅ |
 | M3-收尾 | jl.md 建立 + AGENTS.md 强制 jl.md 约定 | `206596e`/`cb817ec`/`6aff251` | ✅ |
-| M4 | React 前端（六区一屏 + WS 实时推送） | 待提交 | ✅ 代码完成 |
+| M4 | React 前端（六区一屏 + WS 实时推送） | `de1ff3e` | ✅ |
+| M4-增强 | 数据入库+1x语义+seek+前端klinecharts/拖拽/主题 | 待提交 | ✅ 代码完成 |
 | M5 | Python 策略与回测 | — | ⏳ 待开始 |
 | M6 | 联调验收 | — | ⏳ 待开始 |
 
@@ -127,8 +128,40 @@
   2. Node WS 客户端经 vite 代理连 `/ws?symbols=600519,000001` → 实时收到 quote/depth 事件（600519 真实 K 线 1280.524→1287.678，逐分钟推进）。
   3. HTTP 下单链路：限价买单 PENDING 挂簿+冻结 ¥1000；市价卖单 FILLED（成交价 1275.869、实现盈亏 2123.9）；撤单 CANCELLED 正常。
 
+### 4.9 体验反馈四大项改造（用户反馈）
+
+用户反馈 4 项问题，全部完成：
+
+**1. K 线图升级（ECharts → klinecharts）**
+- 用户认为 ECharts 蜡烛图太简陋。对比 klinecharts / lightweight-charts / 精修 ECharts 后选用 **klinecharts**（专业 K 线库，内置 MA/MACD/BOLL 指标、十字光标、缩放拖拽、A股红涨绿跌、中文）。
+- 注意：klinecharts **v10 改为 DataLoader 拉取模式**（getBars/subscribeBar 分页回调），与"内存 zustand 存全部 1m 数据"的实现不符 → **降级 v9**（保留经典 `applyNewData`/`updateData`/`createIndicator` API），完美匹配 WS 增量数据流。
+- 前端缓存 1m 数据，5m/15m 仍由前端聚合，切换周期即时重绘。
+
+**2. 回放功能增强**
+- **1x 语义**：`baseTick` 从 1s 改为 60s（`WithBaseTick(60*time.Second)`），1x = 现实 1 分钟推历史 1 分钟；倍速档位 64/128 保留供演示快进。
+- **seek 跳转**：引擎新增 `Seek(t)` + `/admin/replay/seek`（时间格式 `YYYY-MM-DD HH:MM:SS`）；跳转后立即广播目标分钟行情，前端 K 线直接跳到该时间。timeline 等间隔时用 O(1) 快路径定位。
+- **控制面板增强**：显示仿真时间/进度百分比、**可拖动进度条**（Slider onChangeComplete → seek）、倍速 Segmented（1/4/16/64/128x 映射）、前进/后退 100 分钟、精确时间跳转输入框。
+- 附带修复：`snapshot()` 在 idx=0 时错误显示末根时间 → 改为显示首根；start 时先播种首根 K 线使画面立即可用（`advanceOne` 抽取统一"推送+推进+完成检测"）。
+
+**3. CSV 数据弃用 → 全量入 MySQL**
+- 用户问"CSV 放数据库是不是更好"，采纳并更彻底：**CSV 全部导入 MySQL，弃用 CSV 文件链路**。
+- 新增 `kline_bars` 表（symbol, ts, open, high, low, close, volume，唯一键 `(symbol, ts)`），15 万行（5 标的 × 30000）。
+- 新增 `strategy-service/data_fetch/import_kline.py`（幂等批量 upsert，dry-run 支持）。
+- Go 回放改为 `LoadFromDB`（store `LoadKlines`），加载校验规则与 CSV 版一致；回放/回测统一从 DB 取数，天然支持 seek 区间查询。
+
+**4. 面板拖拽 + 主题切换**
+- **面板拖拽**：引入 `react-resizable-panels`（v2，K线/右侧栏 横分，上方/底部列表 纵分），注意该库 **v4 改版移除 PanelGroup/PanelResizeHandle**，须锁 v2。
+- **黑白主题**：`useUI` store 管理 theme，AntD ConfigProvider 动态切换 dark/light algorithm；ECharts/klinecharts 背景色跟随。
+- **涨跌配色**：`useUI` 提供 A股（红涨绿跌）/国际（绿涨红跌）切换，顶栏按钮一键切换，K 线 + 盘口 + 涨跌同步。
+
+**其他**
+- 移除 echarts 依赖（约 -770KB 包体）。
+- 遇到的问题：klinecharts 在 Node 环境 require 报 window 未定义（纯浏览器库）；react-resizable-panels v4 API 变更；AntD `addonAfter` 弃用警告——均以正确版本/方案解决。
+
+- **验证**：`go vet`/全部单测过；`npm run tsc` 构建过；WS 代理实时收到 quote/depth（seek 后立即推送目标分钟行情）；回放控制 API 全链路（speed/seek/pause/resume/reset）响应正确。
+
 ## 五、遗留事项
 
-- M4 前端已通过构建与 WS/下单联调验证，待提交。
-- 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（复用同一份 CSV）。
+- M4-增强（4.9）已通过构建与联调验证，待提交。
+- 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（K线改从 MySQL 读取，与回放同源）。
 - M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。

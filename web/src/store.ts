@@ -146,6 +146,32 @@ export const useReplay = create<ReplayState>((set) => ({
   setProgress: (p) => set({ progress: p }),
 }))
 
+// ==================== UI 偏好 store（主题/配色） ====================
+
+export type ThemeMode = 'dark' | 'light'
+export type UpDownStyle = 'cn' | 'intl' // cn=红涨绿跌(默认)，intl=绿涨红跌
+
+const COLORS: Record<UpDownStyle, { up: string; down: string }> = {
+  cn: { up: '#f23645', down: '#089981' },
+  intl: { up: '#089981', down: '#f23645' },
+}
+
+interface UIPrefsState {
+  theme: ThemeMode
+  upDown: UpDownStyle
+  setTheme: (t: ThemeMode) => void
+  setUpDown: (s: UpDownStyle) => void
+  colors: () => { up: string; down: string }
+}
+
+export const useUI = create<UIPrefsState>((set, get) => ({
+  theme: 'dark',
+  upDown: 'cn',
+  setTheme: (theme) => set({ theme }),
+  setUpDown: (upDown) => set({ upDown }),
+  colors: () => COLORS[get().upDown],
+}))
+
 // ==================== 事件分发 ====================
 
 export function dispatchEvent(msg: any) {

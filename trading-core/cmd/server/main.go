@@ -86,8 +86,8 @@ func main() {
 	pipeline := gateway.NewEventPipeline(repo, prices, accSvc, pusher, defaultUserID)
 	engine := match.NewEngine(codes, accSvc, pipeline, cfg.Market.SimLiquidity)
 
-	// 加载行情数据（回放引擎；也用于冷启动播种最新价）
-	bars, timeline, err := replay.Load(cfg.Replay.CSVDir, codes)
+	// 加载行情数据（MySQL kline_bars 表，回放统一数据源；也用于冷启动播种最新价）
+	bars, timeline, err := replay.LoadFromDB(repo, codes)
 	if err != nil {
 		log.Fatalf("加载行情数据失败: %v", err)
 	}
@@ -132,7 +132,9 @@ func main() {
 			pusher.PublishReplayStatus(replay.Progress{State: replay.StateFinished})
 		},
 	}
-	replayEngine := replay.NewEngine(bars, timeline, replayHandlers)
+	replayEngine := replay.NewEngine(bars, timeline, replayHandlers,
+		replay.WithBaseTick(60*time.Second), // 1x = 现实1分钟推1分钟
+		replay.WithSpeedRange(1, 128))
 	replayEngine.Start()
 
 	// HTTP网关

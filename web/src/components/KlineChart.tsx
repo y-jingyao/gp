@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
-import * as echarts from 'echarts'
-import type { Bar } from '../types'
+import { useEffect, useRef, useMemo } from 'react'
+import { init, dispose } from 'klinecharts'
+import type { KLineData, Chart, Styles } from 'klinecharts'
 import { useMarket } from '../store'
+import type { Bar } from '../types'
 
 const PERIODS: { key: string; label: string; ms: number }[] = [
   { key: '1m', label: '1分', ms: 60_000 },
@@ -11,118 +12,129 @@ const PERIODS: { key: string; label: string; ms: number }[] = [
 
 interface Props {
   symbol: string
+  theme: 'light' | 'dark'
+  upColor: string
+  downColor: string
 }
 
-// 按周期聚合 1m K线：5m/15m 由前端聚合（fa.md §5.3）
-function aggregate(bars: Bar[], ms: number): Bar[] {
-  if (ms === 60_000) return bars
-  const out: Bar[] = []
-  let cur: Bar | null = null
+// 按周期聚合 1m K线：5m/15m 由前端聚合（fa.md §5.3，保证回放源单一）
+function aggregate(bars: Bar[], ms: number): KLineData[] {
+  if (ms === 60_000) {
+    return bars.map((b) => ({
+      timestamp: parseTs(b.time),
+      open: +b.open,
+      high: +b.high,
+      low: +b.low,
+      close: +b.close,
+      volume: +b.volume,
+    }))
+  }
+  const out: KLineData[] = []
+  let cur: KLineData | null = null
   for (const b of bars) {
-    const t = new Date(b.time.replace(' ', 'T') + '+08:00').getTime()
-    const periodStart = Math.floor(t / ms) * ms
-    if (cur === null) {
-      cur = { ...b, time: new Date(periodStart).toISOString() }
+    const ts = parseTs(b.time)
+    const start = Math.floor(ts / ms) * ms
+    if (!cur) {
+      cur = { timestamp: start, open: +b.open, high: +b.high, low: +b.low, close: +b.close, volume: +b.volume }
+    } else if (start !== cur.timestamp) {
+      out.push(cur)
+      cur = { timestamp: start, open: +b.open, high: +b.high, low: +b.low, close: +b.close, volume: +b.volume }
     } else {
-      const curStart = new Date(cur.time).getTime()
-      if (periodStart !== curStart) {
-        out.push(cur)
-        cur = { ...b, time: new Date(periodStart).toISOString() }
-      } else {
-        cur.high = String(Math.max(+b.high, +cur.high))
-        cur.low = String(Math.min(+b.low, +cur.low))
-        cur.close = b.close
-        cur.volume += b.volume
-      }
+      cur.high = Math.max(cur.high, +b.high)
+      cur.low = Math.min(cur.low, +b.low)
+      cur.close = +b.close
+      cur.volume = (cur.volume || 0) + +b.volume
     }
   }
   if (cur) out.push(cur)
   return out
 }
 
-export default function KlineChart({ symbol }: Props) {
+// "2026-05-28 09:31:00" (+08:00) -> epoch ms
+function parseTs(s: string): number {
+  const [d, t] = s.split(' ')
+  return new Date(`${d}T${t}+08:00`).getTime()
+}
+
+function makeStyles(theme: 'light' | 'dark', upColor: string, downColor: string): Styles {
+  const base = theme === 'dark'
+    ? { backgroundColor: '#161b22', textColor: '#8b949e', axisLineColor: '#30363d' }
+    : { backgroundColor: '#ffffff', textColor: '#57606a', axisLineColor: '#d0d7de' }
+  return {
+    grid: {
+      horizontal: { color: theme === 'dark' ? '#21262d' : '#eaeef2' },
+      vertical: { color: 'transparent' },
+    },
+    candle: {
+      bar: { upColor, downColor, noChangeColor: '#888888', upBorderColor: upColor, downBorderColor: downColor },
+      priceMark: { last: { upColor, downColor } },
+      tooltip: {
+        text: { color: theme === 'dark' ? '#d0d0d0' : '#24292f' },
+      },
+    },
+    indicator: {
+      bars: [{ upColor, downColor }],
+      lines: [
+        { color: '#f0b90b' },
+        { color: '#27a9dd' },
+        { color: '#8c6bed' },
+      ],
+      tooltip: { text: { color: theme === 'dark' ? '#d0d0d0' : '#24292f' } },
+    },
+    xAxis: {
+      axisLine: { color: base.axisLineColor },
+      tickLine: { color: base.axisLineColor },
+      tickText: { color: base.textColor },
+    },
+    yAxis: {
+      axisLine: { color: base.axisLineColor },
+      tickLine: { color: base.axisLineColor },
+      tickText: { color: base.textColor },
+    },
+    separator: { color: theme === 'dark' ? '#30363d' : '#eaeef2' },
+    crosshair: {
+      horizontal: { line: { color: theme === 'dark' ? '#58a6ff' : '#0969da' } },
+      vertical: { line: { color: theme === 'dark' ? '#58a6ff' : '#0969da' } },
+    },
+  } as Styles
+}
+
+export default function KlineChart({ symbol, theme, upColor, downColor }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
+  const chartRef = useRef<Chart | null>(null)
   const bars = useMarket((s) => s.bars[`${symbol}@1m`])
   const period = useMarket((s) => s.period)
+  const periodMs = useMemo(() => PERIODS.find((p) => p.key === period)?.ms ?? 60_000, [period])
 
+  // 初始化
   useEffect(() => {
     if (!ref.current) return
-    chartRef.current = echarts.init(ref.current, 'dark')
+    const chart = init(ref.current, {
+      locale: 'zh-CN',
+      styles: makeStyles(theme, upColor, downColor),
+    })
+    chartRef.current = chart
+    chart?.createIndicator('MA', false, { id: 'candle_pane' })
+    chart?.createIndicator('VOL', false, { id: 'pane_vol' })
     return () => {
-      chartRef.current?.dispose()
+      dispose(chart as any)
       chartRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // 主题/配色变更
+  useEffect(() => {
+    chartRef.current?.setStyles(makeStyles(theme, upColor, downColor))
+  }, [theme, upColor, downColor])
+
+  // 数据变更：全量重绘（回放节奏 1~60s/bar，性能足够）
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || !bars) return
-    const p = PERIODS.find((x) => x.key === period) || PERIODS[0]
-    const agg = aggregate(bars, p.ms)
-    const data = agg.map((b) => [b.time, +b.open, +b.high, +b.low, +b.close, +b.volume])
-    const vols = agg.map((b) => +b.volume)
-    chart.setOption({
-      backgroundColor: 'transparent',
-      animation: false,
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-      },
-      legend: { data: ['K线', '成交量'], textStyle: { color: '#888' } },
-      axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      grid: [
-        { left: 60, right: 20, top: 30, height: '55%' },
-        { left: 60, right: 20, top: '72%', height: '18%' },
-      ],
-      xAxis: [
-        {
-          type: 'category',
-          data,
-          boundaryGap: true,
-          axisLine: { lineStyle: { color: '#555' } },
-          axisLabel: { show: false },
-          min: (v: any) => Math.max(0, v.min - 30), // 至少显示 30 根
-        },
-        {
-          type: 'category',
-          gridIndex: 1,
-          data,
-          axisLine: { lineStyle: { color: '#555' } },
-          axisLabel: { color: '#888' },
-        },
-      ],
-      yAxis: [
-        { scale: true, splitLine: { lineStyle: { color: '#2a2a2a' } } },
-        { gridIndex: 1, splitLine: { show: false }, axisLabel: { show: false } },
-      ],
-      dataZoom: [
-        { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100 },
-        { type: 'slider', xAxisIndex: [0, 1], height: 16, bottom: 4, borderColor: '#333' },
-      ],
-      series: [
-        {
-          name: 'K线',
-          type: 'candlestick',
-          data,
-          itemStyle: { color: '#f23645', color0: '#089981', borderColor: '#f23645', borderColor0: '#089981' },
-        },
-        {
-          name: '成交量',
-          type: 'bar',
-          xAxisIndex: 1,
-          yAxisIndex: 1,
-          data: vols,
-          itemStyle: {
-            color: (p: any) => {
-              const base = data[p.dataIndex]
-              return base[1] <= base[4] ? '#f23645' : '#089981'
-            },
-          },
-        },
-      ],
-    })
-  }, [bars, period])
+    const data = aggregate(bars, periodMs)
+    chart.applyNewData(data, false)
+  }, [bars, periodMs])
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

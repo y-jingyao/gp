@@ -14,8 +14,10 @@
     "antd": "^5.29.3",
     "axios": "^1.21.1",
     "echarts": "^5.6.0",
+    "klinecharts": "^9.8.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-resizable-panels": "^2.1.9",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

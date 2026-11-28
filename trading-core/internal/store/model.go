@@ -66,6 +66,29 @@ type PositionModel struct {
 
 func (PositionModel) TableName() string { return "positions" }
 
+type KlineModel struct {
+	ID     uint64          `gorm:"primaryKey;autoIncrement"`
+	Symbol string          `gorm:"size:16;uniqueIndex:uk_symbol_ts,priority:1"`
+	Ts     time.Time       `gorm:"index:idx_kline_ts;uniqueIndex:uk_symbol_ts,priority:2"`
+	Open   decimal.Decimal `gorm:"type:decimal(12,3)"`
+	High   decimal.Decimal `gorm:"type:decimal(12,3)"`
+	Low    decimal.Decimal `gorm:"type:decimal(12,3)"`
+	Close  decimal.Decimal `gorm:"type:decimal(12,3)"`
+	Volume int64
+}
+
+func (KlineModel) TableName() string { return "kline_bars" }
+
+// KlineRange 一次区间查询结果（按时间升序）
+type KlineBar struct {
+	Ts     time.Time
+	Open   decimal.Decimal
+	High   decimal.Decimal
+	Low    decimal.Decimal
+	Close  decimal.Decimal
+	Volume int64
+}
+
 type SymbolModel struct {
 	ID   uint64 `gorm:"primaryKey;autoIncrement"`
 	Code string `gorm:"size:16;uniqueIndex"`

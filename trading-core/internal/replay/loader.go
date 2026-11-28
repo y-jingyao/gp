@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"simtrade/trading-core/internal/store"
 )
 
 // Bar 一根K线（与CSV规范一致：time,open,high,low,close,volume）
@@ -19,6 +21,53 @@ type Bar struct {
 	Low    decimal.Decimal
 	Close  decimal.Decimal
 	Volume int64
+}
+
+// LoadFromDB 从MySQL kline_bars 表加载全部标的的1分钟K线（回放统一数据源）。
+// 校验规则与 CSV 版一致：时间严格递增、无重复、OHLC包络合法、量非负。
+// 返回 map[symbol][]Bar，并给出全局时间轴并集（升序去重），驱动同步回放。
+func LoadFromDB(repo *store.Repo, symbols []string) (map[string][]Bar, []time.Time, error) {
+	data := make(map[string][]Bar, len(symbols))
+	timeset := make(map[int64]struct{}, 150000)
+	for _, symbol := range symbols {
+		rows, err := repo.LoadKlines(symbol)
+		if err != nil {
+			return nil, nil, fmt.Errorf("加载K线 %s 失败: %w", symbol, err)
+		}
+		if len(rows) == 0 {
+			return nil, nil, fmt.Errorf("K线数据为空 %s，请先执行 import_kline.py 导入", symbol)
+		}
+		bars := make([]Bar, 0, len(rows))
+		var prev time.Time
+		for _, row := range rows {
+			t := row.Ts
+			if !prev.IsZero() && !t.After(prev) {
+				return nil, nil, fmt.Errorf("K线时间非严格递增 %s: %s <= %s",
+					symbol, t.Format("15:04:05"), prev.Format("15:04:05"))
+			}
+			prev = t
+			o, h, l, c, v := row.Open, row.High, row.Low, row.Close, row.Volume
+			if !o.IsPositive() || !h.IsPositive() || !l.IsPositive() || !c.IsPositive() {
+				return nil, nil, fmt.Errorf("%s K线价格须为正 @ %v", symbol, t)
+			}
+			if h.LessThan(o) || h.LessThan(c) || l.GreaterThan(o) || l.GreaterThan(c) {
+				return nil, nil, fmt.Errorf("%s OHLC包络非法 @ %v", symbol, t)
+			}
+			if v < 0 {
+				return nil, nil, fmt.Errorf("%s 成交量非法 @ %v", symbol, t)
+			}
+			bars = append(bars, Bar{Time: t, Open: o, High: h, Low: l, Close: c, Volume: v})
+			timeset[t.Unix()] = struct{}{}
+		}
+		data[symbol] = bars
+	}
+
+	timeline := make([]time.Time, 0, len(timeset))
+	for unix := range timeset {
+		timeline = append(timeline, time.Unix(unix, 0))
+	}
+	sort.Slice(timeline, func(i, j int) bool { return timeline[i].Before(timeline[j]) })
+	return data, timeline, nil
 }
 
 // Load 从CSV目录加载并校验全部标的的1分钟K线。
