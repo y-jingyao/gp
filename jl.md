@@ -20,7 +20,9 @@
 | M3-总线 | Redis 事件总线与协议载荷 | `43a7bb4` | ✅ |
 | M3-网关 | WebSocket 推送与回放管理接口 | `3b9e2f4` | ✅ |
 | M3-修复 | 倍速调节即时生效 + MySQL 字符集修复 | `f5dc4ea` | ✅ |
-| M4 | React 前端 | — | ⏳ 待开始 |
+| M3-审查修复 | 计时器非阻塞排空 + 去重复二分查找 | `206596e` | ✅ |
+| M3-收尾 | jl.md 建立 + AGENTS.md 强制 jl.md 约定 | `206596e`/`cb817ec`/`6aff251` | ✅ |
+| M4 | React 前端（六区一屏 + WS 实时推送） | 待提交 | ✅ 代码完成 |
 | M5 | Python 策略与回测 | — | ⏳ 待开始 |
 | M6 | 联调验收 | — | ⏳ 待开始 |
 
@@ -102,15 +104,31 @@
 - **根因**：事件链路本身无 bug，是 Python 监控脚本的采集窗口与回放窗口错位（60s 窗口先启动、回放后启动）导致的误判。
 - **教训**：验证 Redis 事件时，订阅与触发必须同一时间窗口进行，优先用 `redis-cli monitor` 或 psubscribe 直接观察，避免自定义脚本统计窗口不可控。
 
-### 4.7 代码审查建议修复（engine.go 未提交）
+### 4.7 代码审查建议修复（engine.go）
 
-本地代码审查（commit `f5dc4ea`）发现两条建议并已修复（尚未提交）：
+本地代码审查（commit `f5dc4ea`）发现两条建议并已修复（提交 `206596e`）：
 
 - **非阻塞排空计时器**（engine.go `loop` ctrl 分支）：`if !timer.Stop() { <-timer.C }` 可能因与 tick 竞争而阻塞一整个 tick 间隔，改为 `select { case <-timer.C: default: }`。
 - **去掉重复二分查找**（engine.go `publishMinute`）：每标的分母调用 `barIndexFor` 两次，改为存入局部变量 `i`，每标的分母只查一次。
 
+### 4.8 M4 前端开发（React）
+
+- **技术栈**：Vite 8 + React 19（模板默认）+ Ant Design 5（dark）+ zustand + ECharts 5 + axios。TypeScript 全程类型校验通过（`tsc -b`）。
+- **工程结构**：`web/src/{types,store,main}.tsx` + `api/{http,ws}.ts` + `components/*` + `pages/Terminal.tsx`，与 fa.md §5.2 一致。
+- **关键决策**：
+  - 前端只存 1m K 线（WS 只推 1m），5m/15m 由前端按时间窗聚合（保证回放源单一，fa.md §5.3）。
+  - `order_update` 事件负载不含 side/type/price 全字段 → 事件到达后重新拉取订单列表，保证一致性。
+  - vite 代理 `/api`、`/admin`、`/ws` 到 8080；WS 客户端 2s 自动重连并重拉快照。
+- **遇到的问题**：
+  - zustand `setSymbols` 声明误删、main.tsx 编辑误删 `function App(){`、store 相对路径 `../types` 写错 → 均被 `tsc -b` 构建报错捕获并修正。
+  - `aggregate` 函数签名（string period vs number ms）类型冲突 → 改为在组件内查找 PERIODS 映射传毫秒。
+- **验证**：
+  1. `npm run build`（tsc + vite）全过。
+  2. Node WS 客户端经 vite 代理连 `/ws?symbols=600519,000001` → 实时收到 quote/depth 事件（600519 真实 K 线 1280.524→1287.678，逐分钟推进）。
+  3. HTTP 下单链路：限价买单 PENDING 挂簿+冻结 ¥1000；市价卖单 FILLED（成交价 1275.869、实现盈亏 2123.9）；撤单 CANCELLED 正常。
+
 ## 五、遗留事项
 
-- M3 审查修复（4.7）已通过 `go vet`/`go test` 验证，待提交。
-- 进入 M4 React 前端：K 线区、盘口深度、下单区、委托/成交/持仓、隐藏回放控制台。
-- M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（复用同一份 CSV）。
+- M4 前端已通过构建与 WS/下单联调验证，待提交。
+- 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（复用同一份 CSV）。
+- M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。
