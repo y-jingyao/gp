@@ -53,6 +53,13 @@ func NewService(initial decimal.Decimal, marketFreezePct float64) *Service {
 	}
 }
 
+// RestorePosition 启动恢复持仓（绕过冻结校验，直接置入）
+func (s *Service) RestorePosition(p *Position) {
+	s.mu.Lock()
+	s.positions[p.Symbol] = p
+	s.mu.Unlock()
+}
+
 // FreezeFor 下单前校验并冻结：买入冻资金、卖出冻持仓。
 // 限价买按 price*qty 冻结；市价买按 refPrice*(1+上浮)*qty 预估冻结（成交后多退）。
 func (s *Service) FreezeFor(o *match.Order, refPrice decimal.Decimal) error {

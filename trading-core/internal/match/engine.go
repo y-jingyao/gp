@@ -106,6 +106,17 @@ func NewEngine(symbols []string, settler Settler, sink Sink) *Engine {
 // NextOrderID 分配全局订单ID
 func (e *Engine) NextOrderID() int64 { return e.orderSeq.Add(1) }
 
+// GetByClientID 按 client_order_id 查询已接收订单（幂等检查，须在冻结前调用）
+func (e *Engine) GetByClientID(clientOrderID string) (*Order, bool) {
+	if clientOrderID == "" {
+		return nil, false
+	}
+	if o, ok := e.clientIDs.Load(clientOrderID); ok {
+		return o.(*Order), true
+	}
+	return nil, false
+}
+
 // Submit 提交订单：路由到标的worker串行撮合，返回终态订单与成交列表。
 // 幂等：相同 client_order_id 直接返回首个订单，不重复撮合。
 func (e *Engine) Submit(o *Order) (*SubmitResult, error) {
