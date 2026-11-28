@@ -166,13 +166,14 @@ func (s *Service) getOrCreateLocked(symbol string) *Position {
 	return pos
 }
 
-// Snapshot 账户快照：可用/冻结/全部持仓
+// Snapshot 账户快照：可用/冻结/当前持仓（仅持有量>0的）
+// 不显示 qty=0 的持仓（即使是清仓后RealizedPnl非零），用户视角已"平仓"即移除
 func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := Snapshot{Available: s.available, Frozen: s.frozen}
 	for _, p := range s.positions {
-		if p.Qty > 0 || p.FrozenQty > 0 || !p.RealizedPnl.IsZero() {
+		if p.Qty > 0 || p.FrozenQty > 0 {
 			snap.Positions = append(snap.Positions, *p)
 		}
 	}

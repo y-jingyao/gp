@@ -224,8 +224,25 @@
 
 **验证**：WS 订阅确认 quote 到达时 account_update 同步推送，且持仓浮盈随行情变化（float_pnl -344.9 → -138.5 等）。
 
+### 4.14 历史成交缺买卖方向 + 持仓为0不消失
+
+用户反馈：历史成交表格没有买卖方向列；持仓为 0 后仍显示 qty=0 的行（如 600519 0股 成本1258.08）。
+
+**根因**：
+1. 成交流水表 `trades` 只有 `buy_order_id`/`sell_order_id`，无用户视角的买卖方向字段。撮合引擎 `Trade` 结构体也未携带主动方方向。
+2. 账户快照 `Snapshot()` 过滤条件为 `Qty > 0 || FrozenQty > 0 || !RealizedPnl.IsZero()`，清仓后 RealizedPnl≠0 导致 qty=0 持仓仍返回。
+
+**修复**：
+1. `match.Trade` 增加 `TakerSide Side` 字段（主动方方向=用户成交方向），simFill/execute 两处成交生成点填充。
+2. `TradeModel`/`trades` 表增加 `side` 列（VARCHAR(4)），落库转换 `tradeToModel` 填充，HTTP `GET /api/v1/trades` 返回 side。
+3. `Snapshot()` 过滤改为 `Qty > 0 || FrozenQty > 0`，清仓后立即从持仓列表消失。
+4. 前端 `Trade` 类型加 `side`，历史成交表格增加"方向"列（买入红Tag/卖出绿Tag）；持仓表格前端再过滤 `qty > 0` 兜底。
+5. 历史数据无 side，migration `02_add_trade_side.sql` 默认填 'buy'，新成交正确记录。
+
+**验证**：go vet/test 全过；trades API 返回 `side` 字段；服务重启后新成交方向正确。
+
 ## 五、遗留事项
 
-- M4-增强 + 四次缺陷修复（4.10/4.11/4.12/4.13）已通过构建与联调验证，待提交。
+- M4-增强 + 五次缺陷修复（4.10/4.11/4.12/4.13/4.14）已通过构建与联调验证，待提交。
 - 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（K线改从 MySQL 读取，与回放同源）。
 - M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。

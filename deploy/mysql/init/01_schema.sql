@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS trades (
     id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     trade_id      VARCHAR(64)  NOT NULL COMMENT '成交流水号',
     symbol        VARCHAR(16)  NOT NULL,
+    side          VARCHAR(4)   NOT NULL COMMENT 'buy/sell 主动方(用户)买卖方向',
     buy_order_id  BIGINT UNSIGNED NOT NULL,
     sell_order_id BIGINT UNSIGNED NOT NULL,
     price         DECIMAL(12,3) NOT NULL,

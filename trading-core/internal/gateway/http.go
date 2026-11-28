@@ -205,7 +205,8 @@ func (a *App) listTrades(c *gin.Context) {
 	for i := range list {
 		t := &list[i]
 		out = append(out, gin.H{
-			"trade_id": t.TradeID, "symbol": t.Symbol, "price": t.Price, "qty": t.Qty,
+			"trade_id": t.TradeID, "symbol": t.Symbol, "side": t.Side,
+			"price": t.Price, "qty": t.Qty,
 			"buy_order_id": t.BuyOrderID, "sell_order_id": t.SellOrderID,
 			"liquidity": t.Liquidity, "traded_at": t.TradedAt,
 		})

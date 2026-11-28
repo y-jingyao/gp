@@ -341,6 +341,7 @@ func (w *worker) simFill(o *Order, price decimal.Decimal) *Trade {
 		Qty:          qty,
 		Liquidity:    "sim",
 		TakerOrderID: o.ID,
+		TakerSide:    o.Side, // 主动方方向=用户方向
 		TradedAt:     time.Now(),
 	}
 	buy, sell := o, simOrder
@@ -367,6 +368,7 @@ func (w *worker) execute(taker, maker *Order, price decimal.Decimal, qty int64) 
 		Qty:          qty,
 		Liquidity:    "real",
 		TakerOrderID: taker.ID,
+		TakerSide:    taker.Side, // 主动方方向=用户视角方向
 		TradedAt:     time.Now(),
 	}
 	if taker.Side == Buy {

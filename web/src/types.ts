@@ -29,6 +29,7 @@ export interface Order {
 export interface Trade {
   trade_id: string
   symbol: string
+  side: Side
   price: string
   qty: number
   buy_order_id: number

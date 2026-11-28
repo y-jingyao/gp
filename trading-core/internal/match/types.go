@@ -83,6 +83,7 @@ type Trade struct {
 	Qty          int64
 	Liquidity    string // real / sim（仿真对手盘标记）
 	TakerOrderID int64  // 主动方订单
+	TakerSide    Side   // 主动方买卖方向（用户视角的买卖）
 	TradedAt     time.Time
 }
 

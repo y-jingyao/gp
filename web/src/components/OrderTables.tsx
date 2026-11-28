@@ -3,7 +3,7 @@ import { Table, Tabs, Button, Tag, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useAccount } from '../store'
 import { cancelOrder } from '../api/http'
-import type { Order, Trade } from '../types'
+import type { Order, Trade, Side } from '../types'
 
 const fmt = (s: string | number | undefined, digits = 2) => {
   if (s === undefined || s === null || s === '') return '--'
@@ -86,6 +86,13 @@ export default function OrderTables() {
   const tradeCols: ColumnsType<Trade> = [
     { title: '时间', dataIndex: 'traded_at', width: 150, render: (v: string) => (v ? v.slice(11, 19) : '--') },
     { title: '标的', dataIndex: 'symbol', width: 70 },
+    {
+      title: '方向',
+      dataIndex: 'side',
+      width: 60,
+      render: (v: Side) =>
+        v === 'buy' ? <Tag color="red">买入</Tag> : <Tag color="green">卖出</Tag>,
+    },
     { title: '价格', dataIndex: 'price', width: 90, render: (v: string) => fmt(v) },
     { title: '数量', dataIndex: 'qty', width: 80 },
     {
@@ -147,14 +154,14 @@ export default function OrderTables() {
         },
         {
           key: 'positions',
-          label: `持仓资产 (${(account?.positions || []).length})`,
+          label: `持仓资产 (${(account?.positions || []).filter((p) => p.qty > 0).length})`,
           children: (
             <Table
               rowKey="symbol"
               size="small"
               columns={posCols}
-              dataSource={account?.positions || []}
-              pagination={false}
+              dataSource={(account?.positions || []).filter((p) => p.qty > 0)}
+              pagination={{ pageSize: 8, showSizeChanger: false }}
             />
           ),
         },

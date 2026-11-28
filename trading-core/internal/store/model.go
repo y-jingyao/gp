@@ -33,6 +33,7 @@ type TradeModel struct {
 	ID          uint64          `gorm:"primaryKey;autoIncrement"`
 	TradeID     string          `gorm:"size:64;uniqueIndex"`
 	Symbol      string          `gorm:"size:16;index:idx_symbol_time,priority:1"`
+	Side        string          `gorm:"size:4"`  // buy/sell（主动方，即用户成交方向）
 	BuyOrderID  int64
 	SellOrderID int64
 	Price       decimal.Decimal `gorm:"type:decimal(12,3)"`
@@ -121,6 +122,7 @@ func tradeToModel(t *match.Trade) *TradeModel {
 	return &TradeModel{
 		TradeID:     t.TradeID,
 		Symbol:      t.Symbol,
+		Side:        t.TakerSide.String(),
 		BuyOrderID:  t.BuyOrderID,
 		SellOrderID: t.SellOrderID,
 		Price:       t.Price,
