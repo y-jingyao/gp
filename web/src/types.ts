@@ -127,6 +127,7 @@ export interface ReplayEvent {
   current_time: string
   progress_pct: number
   speed: number
+  total_minutes: number
 }
 
 export type WSMessage = QuoteEvent | DepthEvent | TradeEvent | OrderEvent | AccountEvent | ReplayEvent

@@ -82,26 +82,36 @@ func (a *ReplayAdmin) setSpeed(c *gin.Context) {
 }
 
 type seekReq struct {
-	Time string `json:"time"` // "2006-01-02 15:04:05" Asia/Shanghai
+	Time   string `json:"time"`   // "2006-01-02 15:04:05" Asia/Shanghai（与minute二选一）
+	Minute int    `json:"minute"` // 分钟索引 0..TotalMinutes-1，进度条拖动用（精确）
 }
 
 func (a *ReplayAdmin) seek(c *gin.Context) {
 	var req seekReq
-	if err := c.ShouldBindJSON(&req); err != nil || req.Time == "" {
-		fail(c, http.StatusBadRequest, "缺少time参数(2006-01-02 15:04:05)")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		fail(c, http.StatusInternalServerError, "时区加载失败")
+	var prog replay.Progress
+	var err error
+	if req.Minute >= 0 {
+		prog, err = a.engine.SeekIndex(req.Minute)
+	} else if req.Time != "" {
+		loc, errL := time.LoadLocation("Asia/Shanghai")
+		if errL != nil {
+			fail(c, http.StatusInternalServerError, "时区加载失败")
+			return
+		}
+		t, errP := time.ParseInLocation("2006-01-02 15:04:05", req.Time, loc)
+		if errP != nil {
+			fail(c, http.StatusBadRequest, "时间格式非法: "+req.Time)
+			return
+		}
+		prog, err = a.engine.Seek(t)
+	} else {
+		fail(c, http.StatusBadRequest, "缺少time或minute参数")
 		return
 	}
-	t, err := time.ParseInLocation("2006-01-02 15:04:05", req.Time, loc)
-	if err != nil {
-		fail(c, http.StatusBadRequest, "时间格式非法: "+req.Time)
-		return
-	}
-	prog, err := a.engine.Seek(t)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
 		return

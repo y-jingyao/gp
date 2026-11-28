@@ -160,8 +160,29 @@
 
 - **验证**：`go vet`/全部单测过；`npm run tsc` 构建过；WS 代理实时收到 quote/depth（seek 后立即推送目标分钟行情）；回放控制 API 全链路（speed/seek/pause/resume/reset）响应正确。
 
+### 4.10 用户反馈三项缺陷修复（黑屏/回放不可用/柱状图观感）
+
+用户反馈：配色切换黑屏、回放功能不可用、K线"完全是柱状图"。排查修复：
+
+**1. 配色切换黑屏（CRITICAL，zustand selector 无限重渲染）**
+- 根因：`useUI((s) => s.colors())` selector 每次返回**新对象**，zustand v5 用 `Object.is` 比较永久不相等 → 每次 render 都触发订阅通知 → React 无限重渲染 → 黑屏崩溃。
+- 修复：store 拆成标量字段 `upColor`/`downColor`，`setUpDown` 时用展开更新；组件订阅标量（稳定的原始值），杜绝新对象引用。
+
+**2. 回放功能不可用**
+- 背景：黑屏导致整页崩溃连带；另发现 seek 时前端 K 线数组不同步（seek 回退后新 quote 时间 < 已存末根，被当成增量追加，画面乱）。
+- 修复：store `appendBar` 检测时间回退 → 清空数组从新时间点重建；seek 接口新增精确的 `minute` 索引参数（避免时间线性外推跨午休/隔夜错位，进度条拖动用它）。
+
+**3. K线"完全是柱状图"（数据影线缺失）**
+- 根因：数据层 5min→1min 确定性拆分只生成无影线 K 线（high=max(open,close)、low=min(open,close)，占 98.2%），画面是纯矩形柱。
+- 修复：拆分为每根 1min 附加确定性上下影线（不破 5min 包络、open/close/volume/时间戳不变）。baostock 服务器不可达（登录超时）无法重拉，改为 **DB→CSV 恢复原始数据 → 只增强 high/low 影线 → 重新导入** 的离线方案（`enrich_wicks.py`）。验证：影线比例 98.2%，open/close 未变，OHLC 包络/递增/量校验通过。
+
+**4. 联动优化**
+- K线图增量渲染：切换周期/标的/seek 回退时全量 `applyNewData`，平时逐根 `updateData` 追加（消除每 tick 全量重绘的卡顿）。
+- 引擎新增 `SeekIndex(minute)`（进度条精确跳转）。
+- 验证：WS 确认 quote 数据 high/low 带影线（如 1306.502/1304.454/close 1304.698）；SeekIndex 15000→50% 正确；后端 pause/speed/seek/resume 冒烟通过；`go vet`/单测全过、`tsc` 构建过。
+
 ## 五、遗留事项
 
-- M4-增强（4.9）已通过构建与联调验证，待提交。
+- M4-增强 + 缺陷修复（4.9/4.10）已通过构建与联调验证，待提交。
 - 进入 M5 Python 策略接入（订阅 md:* → 信号 → HTTP 下单）与离线回测（K线改从 MySQL 读取，与回放同源）。
 - M6 联调验收：全链路稳定性跑通 6 个月回放、结果复现验证、文档收尾。

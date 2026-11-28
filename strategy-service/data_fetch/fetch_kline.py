@@ -96,6 +96,22 @@ def split_5min_to_1min(code: str, time_str: str,
         interior[lo_idx] = l
         prices = [o] + interior + [c]
 
+    # 每根1分钟K线：实体为 [min(bc,bo), max(bc,bo)]，在包络内附加确定性上/下影线。
+    # 含原H的K线最高价钉在H，含原L的K线最低价钉在L，其余在包络内随机，保证 H/L 精确命中。
+    hi_body_bar = next(i for i in range(5) if prices[i] == h or prices[i + 1] == h)
+    lo_body_bar = next(i for i in range(5) if prices[i] == l or prices[i + 1] == l)
+    highs, lows = [], []
+    for i in range(5):
+        body_hi, body_lo = max(prices[i], prices[i + 1]), min(prices[i], prices[i + 1])
+        if i == hi_body_bar:
+            highs.append(h)
+        else:
+            highs.append(body_hi if body_hi >= h else rng.uniform(body_hi, h))
+        if i == lo_body_bar:
+            lows.append(l)
+        else:
+            lows.append(body_lo if body_lo <= l else rng.uniform(l, body_lo))
+
     # 成交量按随机权重拆分，末根取余量保证总和精确
     weights = [rng.random() + 0.05 for _ in range(5)]
     total_w = sum(weights)
@@ -109,8 +125,8 @@ def split_5min_to_1min(code: str, time_str: str,
         bars.append({
             "time": bar_time.strftime("%Y-%m-%d %H:%M:%S"),
             "open": round(bo, 3),
-            "high": round(max(bo, bc), 3),
-            "low": round(min(bo, bc), 3),
+            "high": round(highs[i], 3),
+            "low": round(lows[i], 3),
             "close": round(bc, 3),
             "volume": max(vols[i], 0),
         })

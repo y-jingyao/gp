@@ -30,7 +30,8 @@ export default function Terminal() {
   const upDown = useUI((s) => s.upDown)
   const setTheme = useUI((s) => s.setTheme)
   const setUpDown = useUI((s) => s.setUpDown)
-  const colors = useUI((s) => s.colors())
+  const upColor = useUI((s) => s.upColor)
+  const downColor = useUI((s) => s.downColor)
   const { token } = antdTheme.useToken()
 
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function Terminal() {
                 总资产 <b>¥{fmt(account.total_asset)}</b>
               </span>
               <span>
-                可用 <b style={{ color: colors.up }}>¥{fmt(account.available)}</b>
+                可用 <b style={{ color: upColor }}>¥{fmt(account.available)}</b>
               </span>
               <span>
                 持仓市值 <b>¥{fmt(account.market_value)}</b>
@@ -105,7 +106,7 @@ export default function Terminal() {
             <PanelGroup direction="horizontal" style={{ height: '100%' }}>
               <Panel defaultSize={70} minSize={40}>
                 <div style={{ height: '100%', background: bg, borderRadius: 6, padding: 8 }}>
-                  <KlineChart symbol={active} theme={theme} upColor={colors.up} downColor={colors.down} />
+                  <KlineChart symbol={active} theme={theme} upColor={upColor} downColor={downColor} />
                 </div>
               </Panel>
               <PanelResizeHandle style={{ width: 8 }} />

@@ -434,6 +434,21 @@ func (e *Engine) Seek(t time.Time) (Progress, error) {
 	}
 }
 
+// SeekIndex 按分钟索引跳转（0..TotalMinutes-1），进度条拖动用（无时间换算误差）
+func (e *Engine) SeekIndex(minute int) (Progress, error) {
+	n := len(e.timeline)
+	if n == 0 {
+		return Progress{}, fmt.Errorf("无数据")
+	}
+	if minute < 0 {
+		minute = 0
+	}
+	if minute >= n {
+		minute = n - 1
+	}
+	return e.Seek(e.timeline[minute])
+}
+
 func (e *Engine) ResetReplay() State {
 	return e.send(control{kind: ctlReset, reply: make(chan any, 1)}).(State)
 }

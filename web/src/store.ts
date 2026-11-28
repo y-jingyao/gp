@@ -62,7 +62,12 @@ export const useMarket = create<MarketState>((set, get) => ({
         }
         const last = bars[bars.length - 1]
         if (last && last.time === bar.time) {
+          // 同分钟更新（seek/修正：替换末根）
           bars[bars.length - 1] = bar
+        } else if (last && bar.time < last.time) {
+          // 时间回退（seek 倒退）：丢弃旧K线，从新时间点重建
+          bars.length = 0
+          bars.push(bar)
         } else {
           bars.push(bar)
           if (bars.length > 2000) bars.shift() // 内存上限
@@ -159,17 +164,19 @@ const COLORS: Record<UpDownStyle, { up: string; down: string }> = {
 interface UIPrefsState {
   theme: ThemeMode
   upDown: UpDownStyle
+  upColor: string
+  downColor: string
   setTheme: (t: ThemeMode) => void
   setUpDown: (s: UpDownStyle) => void
-  colors: () => { up: string; down: string }
 }
 
-export const useUI = create<UIPrefsState>((set, get) => ({
+export const useUI = create<UIPrefsState>((set) => ({
   theme: 'dark',
   upDown: 'cn',
+  upColor: COLORS.cn.up,
+  downColor: COLORS.cn.down,
   setTheme: (theme) => set({ theme }),
-  setUpDown: (upDown) => set({ upDown }),
-  colors: () => COLORS[get().upDown],
+  setUpDown: (upDown) => set({ upDown, ...COLORS[upDown] }),
 }))
 
 // ==================== 事件分发 ====================
