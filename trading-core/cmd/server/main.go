@@ -103,12 +103,23 @@ func main() {
 	hub := gateway.NewHub()
 	pusher.SetLocalHandler(hub.Publish)
 
+	// 节流器：价格变动时广播账户浮盈，避免每 tick 都推送（高频会卡前端）
+	lastAccountPush := time.Time{}
+	publishAccountThrottled := func() {
+		if time.Since(lastAccountPush) < 400*time.Millisecond {
+			return
+		}
+		lastAccountPush = time.Now()
+		pusher.PublishAccount(gateway.AccountPayload(accSvc.Snapshot(), prices))
+	}
+
 	// 回放引擎：K线->撮合最新价+总线广播；tick->盘口广播；重置/完成->状态广播
 	replayHandlers := replay.Handlers{
 		OnQuote: func(symbol string, bar replay.Bar) {
 			engine.UpdateLastPrice(symbol, bar.Close)
 			prices.Set(symbol, bar.Close)
 			pusher.PublishQuote(symbol, bar)
+			publishAccountThrottled()
 		},
 		OnTick: func(t time.Time) {
 			for _, sym := range codes {

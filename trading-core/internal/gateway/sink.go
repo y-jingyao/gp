@@ -79,11 +79,11 @@ func (e *EventPipeline) saveAccount() {
 		log.Printf("[gateway] 账户快照落库失败: %v", err)
 		return
 	}
-	e.bus.PublishAccount(accountPayload(snap, e.prices))
+	e.bus.PublishAccount(AccountPayload(snap, e.prices))
 }
 
-// accountPayload 组装账户广播载荷（含最新价估值/浮盈）
-func accountPayload(snap account.Snapshot, prices *PriceRegistry) bus.AccountSnapshotPayload {
+// AccountPayload 组装账户广播载荷（含最新价估值/浮盈）— 导出供 main 调用
+func AccountPayload(snap account.Snapshot, prices *PriceRegistry) bus.AccountSnapshotPayload {
 	positions := make([]bus.PositionPayload, 0, len(snap.Positions))
 	mv := decimal.Zero
 	lastPrices := prices.Snapshot()
