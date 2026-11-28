@@ -26,7 +26,64 @@ func (m *memSink) OnOrderUpdate(e *OrderEvent) { m.events = append(m.events, e) 
 func newTestEngine() (*Engine, *fakeSettler, *memSink) {
 	st := &fakeSettler{}
 	sk := &memSink{}
-	return NewEngine([]string{"600519", "000001"}, st, sk), st, sk
+	return NewEngine([]string{"600519", "000001"}, st, sk, false), st, sk
+}
+
+// TestSimLiquidityMarketFill 仿真对手盘：市价单无对手盘时按最新价兜底成交
+func TestSimLiquidityMarketFill(t *testing.T) {
+	st := &fakeSettler{}
+	sk := &memSink{}
+	e := NewEngine([]string{"600519"}, st, sk, true)
+	e.UpdateLastPrice("600519", d(1500))
+
+	res, err := e.Submit(mkOrder(1, Buy, Market, 0, 300))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Order.Status != StatusFilled || res.Order.FilledQty != 300 {
+		t.Fatalf("仿真成交失败: status=%s filled=%d", res.Order.Status, res.Order.FilledQty)
+	}
+	if len(res.Trades) != 1 || res.Trades[0].Liquidity != "sim" {
+		t.Fatalf("应为sim成交: %+v", res.Trades)
+	}
+	if !res.Trades[0].Price.Equal(d(1500)) {
+		t.Fatalf("仿真成交价 = %v, want 最新价1500", res.Trades[0].Price)
+	}
+	if res.Trades[0].SellOrderID != 0 {
+		t.Fatalf("sim对手方订单ID应为0: %+v", res.Trades[0])
+	}
+	// 清算回调收到sim对手方订单
+	if len(st.trades) != 1 {
+		t.Fatalf("清算未触发: %+v", st)
+	}
+	// 最新价更新
+	if p, ok := e.LastPrice("600519"); !ok || !p.Equal(d(1500)) {
+		t.Fatalf("LastPrice = %v/%v", p, ok)
+	}
+}
+
+// TestSimLiquidityOff 关闭仿真对手盘时维持IOC撤销语义
+func TestSimLiquidityOff(t *testing.T) {
+	e, _, _ := newTestEngine()
+	e.UpdateLastPrice("600519", d(1500))
+	res, _ := e.Submit(mkOrder(1, Buy, Market, 0, 300))
+	if res.Order.Status != StatusCancelled {
+		t.Fatalf("关闭仿真时应IOC撤销: %s", res.Order.Status)
+	}
+}
+
+// TestLimitOrderNotSimFilled 限价单不触发仿真成交（残余挂簿形成盘口）
+func TestLimitOrderNotSimFilled(t *testing.T) {
+	st := &fakeSettler{}
+	e := NewEngine([]string{"600519"}, st, nil, true)
+	e.UpdateLastPrice("600519", d(1500))
+	res, _ := e.Submit(mkOrder(1, Buy, Limit, 1450, 100))
+	if res.Order.Status != StatusPending || len(res.Trades) != 0 {
+		t.Fatalf("限价单不应被仿真成交: %+v", res.Order)
+	}
+	if len(st.trades) != 0 {
+		t.Fatal("限价挂簿不应触发清算")
+	}
 }
 
 func mkOrder(id int64, side Side, typ OrderType, price float64, qty int64) *Order {

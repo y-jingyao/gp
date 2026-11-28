@@ -11,6 +11,7 @@ import (
 	"simtrade/trading-core/internal/config"
 	"simtrade/trading-core/internal/gateway"
 	"simtrade/trading-core/internal/match"
+	"simtrade/trading-core/internal/replay"
 	"simtrade/trading-core/internal/store"
 )
 
@@ -73,7 +74,18 @@ func main() {
 	// 撮合引擎 + 事件管道（最新价/落库/账户快照）
 	prices := gateway.NewPriceRegistry()
 	pipeline := gateway.NewEventPipeline(repo, prices, accSvc, defaultUserID)
-	engine := match.NewEngine(codes, accSvc, pipeline)
+	engine := match.NewEngine(codes, accSvc, pipeline, cfg.Market.SimLiquidity)
+
+	// 冷启动：用CSV首行收盘价播种最新价，保证仿真对手盘在回放启动前可用
+	if seeds, err := replay.SeedLastPrices(cfg.Replay.CSVDir, codes); err != nil {
+		log.Printf("警告: 最新价播种失败(市价单/仿真对手盘暂不可用): %v", err)
+	} else {
+		for symbol, price := range seeds {
+			engine.UpdateLastPrice(symbol, price)
+			prices.Set(symbol, price)
+		}
+		log.Printf("最新价播种完成: %v", seeds)
+	}
 
 	// HTTP网关
 	app := gateway.NewApp(engine, accSvc, repo, prices, symbols, defaultUserID)

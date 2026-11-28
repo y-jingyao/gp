@@ -105,13 +105,15 @@ func (a *App) submitOrder(c *gin.Context) {
 		price = decimal.Zero
 	}
 
-	// 市价单参考价：优先对手盘最优价，兜底最新成交价
+	// 市价单参考价：对手盘最优价 -> 最新成交价 -> 撮合引擎行情价 逐级兜底
 	var refPrice decimal.Decimal
 	if typ == match.Market && side == match.Buy {
 		_, asks, err := a.engine.Depth(req.Symbol, 1)
 		if err == nil && len(asks) > 0 {
 			refPrice = asks[0].Price
 		} else if p, ok2 := a.prices.Get(req.Symbol); ok2 {
+			refPrice = p
+		} else if p, ok3 := a.engine.LastPrice(req.Symbol); ok3 {
 			refPrice = p
 		}
 	}

@@ -50,22 +50,26 @@ const (
 	cmdCancel
 	cmdDepth
 	cmdGetOrder
+	cmdSetLastPrice
+	cmdGetLastPrice
 )
 
 type command struct {
-	kind    cmdKind
-	order   *Order
-	orderID int64
-	depthN  int
-	reply   chan any
+	kind      cmdKind
+	order     *Order
+	orderID   int64
+	depthN    int
+	lastPrice decimal.Decimal
+	reply     chan any
 }
 
 // worker 单标的撮合actor：独占该标的订单簿，所有操作串行，无需任何锁
 type worker struct {
-	symbol string
-	book   *OrderBook
-	cmd    chan command
-	engine *Engine
+	symbol    string
+	book      *OrderBook
+	cmd       chan command
+	engine    *Engine
+	lastPrice decimal.Decimal // 最新成交价（真实成交/仿真成交/行情回放驱动）
 }
 
 // Engine 撮合引擎：管理全部标的worker，路由指令，分配全局序号
@@ -77,18 +81,21 @@ type Engine struct {
 	seq      atomic.Int64 // 时间优先序号
 	orderSeq atomic.Int64 // 订单ID
 	tradeSeq atomic.Int64 // 成交流水号
+	// 仿真对手盘开关：市价单对手盘枯竭时按最新价兜底成交，保证演示链路可执行
+	simLiquidity bool
 	// client_order_id 幂等索引
 	clientIDs sync.Map
 }
 
-func NewEngine(symbols []string, settler Settler, sink Sink) *Engine {
+func NewEngine(symbols []string, settler Settler, sink Sink, simLiquidity bool) *Engine {
 	if sink == nil {
 		sink = nopSink{}
 	}
 	e := &Engine{
-		workers: make(map[string]*worker, len(symbols)),
-		settler: settler,
-		sink:    sink,
+		workers:      make(map[string]*worker, len(symbols)),
+		settler:      settler,
+		sink:         sink,
+		simLiquidity: simLiquidity,
 	}
 	for _, s := range symbols {
 		w := &worker{
@@ -187,6 +194,29 @@ func (e *Engine) GetOrder(symbol string, orderID int64) (*Order, error) {
 	return res.(*Order), nil
 }
 
+// UpdateLastPrice 行情驱动更新最新价（回放tick/外部行情源调用）
+func (e *Engine) UpdateLastPrice(symbol string, price decimal.Decimal) {
+	w, err := e.worker(symbol)
+	if err != nil {
+		return
+	}
+	reply := make(chan any, 1)
+	w.cmd <- command{kind: cmdSetLastPrice, lastPrice: price, reply: reply}
+	<-reply
+}
+
+// LastPrice 查询标的最新成交价
+func (e *Engine) LastPrice(symbol string) (decimal.Decimal, bool) {
+	w, err := e.worker(symbol)
+	if err != nil {
+		return decimal.Zero, false
+	}
+	reply := make(chan any, 1)
+	w.cmd <- command{kind: cmdGetLastPrice, reply: reply}
+	price := (<-reply).(decimal.Decimal)
+	return price, price.IsPositive()
+}
+
 func (e *Engine) worker(symbol string) (*worker, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -211,17 +241,28 @@ func (w *worker) run() {
 			c.reply <- [2][]DepthEntry{bids, asks}
 		case cmdGetOrder:
 			c.reply <- w.book.Get(c.orderID)
+		case cmdSetLastPrice:
+			w.lastPrice = c.lastPrice
+			c.reply <- struct{}{}
+		case cmdGetLastPrice:
+			c.reply <- w.lastPrice
 		}
 	}
 }
 
-// submit 撮合入口：先吃对手盘，残余限价单挂簿，市价残余撤销（IOC语义）
+// submit 撮合入口：先吃对手盘；市价残余优先仿真对手盘兜底，仍无果则IOC撤销；
+// 限价残余挂簿（不触发仿真成交，保留盘口深度用于展示）
 func (w *worker) submit(o *Order) *SubmitResult {
 	o.Seq = w.engine.seq.Add(1)
 	trades := w.match(o)
 
+	if o.Type == Market && o.RemainQty() > 0 &&
+		w.engine.simLiquidity && w.lastPrice.IsPositive() {
+		trades = append(trades, w.simFill(o, w.lastPrice))
+	}
+
 	if o.Type == Market && o.RemainQty() > 0 {
-		// 市价单对手盘耗尽，残余自动撤销（IOC语义；FilledQty>0即部分成交后撤销）
+		// 市价单对手盘耗尽且无参考价，残余自动撤销（IOC语义；FilledQty>0即部分成交后撤销）
 		o.Status = StatusCancelled
 		w.engine.settler.OnRelease(o)
 		w.engine.sink.OnOrderUpdate(&OrderEvent{Order: o})
@@ -280,6 +321,43 @@ func (w *worker) match(taker *Order) []*Trade {
 	return trades
 }
 
+// simFill 仿真对手盘兜底成交：以最新价撮合残余量。
+// 对手方为虚拟订单（ID=0, Source=sim），账户清算只结算用户侧；
+// 限价单不触发本逻辑（残余挂簿形成盘口深度）。
+func (w *worker) simFill(o *Order, price decimal.Decimal) *Trade {
+	qty := o.RemainQty()
+	simSide := Sell
+	if o.Side == Sell {
+		simSide = Buy
+	}
+	simOrder := &Order{
+		ID: 0, Symbol: w.symbol, Side: simSide, Source: "sim",
+		Qty: qty, FilledQty: qty, Status: StatusFilled,
+	}
+	trade := &Trade{
+		TradeID:      fmt.Sprintf("T%012d", w.engine.tradeSeq.Add(1)),
+		Symbol:       w.symbol,
+		Price:        price,
+		Qty:          qty,
+		Liquidity:    "sim",
+		TakerOrderID: o.ID,
+		TradedAt:     time.Now(),
+	}
+	buy, sell := o, simOrder
+	if o.Side == Sell {
+		trade.BuyOrderID, trade.SellOrderID = 0, o.ID
+		buy, sell = simOrder, o
+	} else {
+		trade.BuyOrderID, trade.SellOrderID = o.ID, 0
+	}
+	w.applyFill(o, price, qty)
+	w.lastPrice = price
+	w.engine.settler.OnTrade(trade, buy, sell)
+	w.engine.sink.OnTrade(trade)
+	w.engine.sink.OnOrderUpdate(&OrderEvent{Order: o, FillQty: qty, FillPrice: price})
+	return trade
+}
+
 // execute 生成一笔成交：更新双边订单、清算、广播、落库出口
 func (w *worker) execute(taker, maker *Order, price decimal.Decimal, qty int64) *Trade {
 	trade := &Trade{
@@ -299,6 +377,7 @@ func (w *worker) execute(taker, maker *Order, price decimal.Decimal, qty int64) 
 
 	w.applyFill(taker, price, qty)
 	w.applyFill(maker, price, qty)
+	w.lastPrice = price
 
 	buy, sell := taker, maker
 	if taker.Side == Sell {
