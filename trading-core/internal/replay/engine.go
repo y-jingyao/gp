@@ -217,9 +217,12 @@ func (e *Engine) loop() {
 			return
 		case c := <-e.ctrl:
 			e.handle(c)
-			// 控制命令可能修改speed，重置计时器
+			// 控制命令可能修改speed，重置计时器（非阻塞排空，避免与tick竞争阻塞）
 			if !timer.Stop() {
-				<-timer.C
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 			timer.Reset(e.tickInterval())
 		case <-timer.C:
@@ -248,8 +251,8 @@ func (e *Engine) tickInterval() time.Duration {
 func (e *Engine) publishMinute(t time.Time) {
 	// 有该分钟K线的标的各自推送；无K线的标的跳过（标的间推送隔离）
 	for symbol, bars := range e.bars {
-		if e.barIndexFor(bars, t) >= 0 {
-			e.handlers.OnQuote(symbol, bars[e.barIndexFor(bars, t)])
+		if i := e.barIndexFor(bars, t); i >= 0 {
+			e.handlers.OnQuote(symbol, bars[i])
 		}
 	}
 	e.handlers.OnTick(t)
