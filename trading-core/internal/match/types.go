@@ -61,6 +61,8 @@ type Order struct {
 	Source        string // user / strategy
 	Seq           int64  // 进入订单簿的时间优先序号
 	CreatedAt     time.Time
+	// FrozenAmount 买入冻结总额（由账户模块在下单时记录，成交/撤单时按量释放）
+	FrozenAmount decimal.Decimal
 }
 
 // RemainQty 剩余未成交数量
