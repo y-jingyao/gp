@@ -207,8 +207,9 @@ func (e *Engine) snapshot() Progress {
 
 func (e *Engine) loop() {
 	defer e.wg.Done()
-	ticker := time.NewTicker(e.baseTick)
-	defer ticker.Stop()
+	// 每次tick后按 baseTick/speed 重置计时器，倍速调节立即生效
+	timer := time.NewTimer(e.tickInterval())
+	defer timer.Stop()
 
 	for {
 		select {
@@ -216,7 +217,12 @@ func (e *Engine) loop() {
 			return
 		case c := <-e.ctrl:
 			e.handle(c)
-		case <-ticker.C:
+			// 控制命令可能修改speed，重置计时器
+			if !timer.Stop() {
+				<-timer.C
+			}
+			timer.Reset(e.tickInterval())
+		case <-timer.C:
 			if e.state == StateRunning && !e.paused && e.idx < len(e.timeline) {
 				curr := e.timeline[e.idx]
 				e.publishMinute(curr)
@@ -226,8 +232,17 @@ func (e *Engine) loop() {
 					e.handlers.OnFinished()
 				}
 			}
+			timer.Reset(e.tickInterval())
 		}
 	}
+}
+
+// tickInterval 当前倍速对应的真实tick间隔（baseTick=1s虚拟分钟）
+func (e *Engine) tickInterval() time.Duration {
+	if e.speed <= 0 {
+		return e.baseTick
+	}
+	return e.baseTick / time.Duration(e.speed)
 }
 
 func (e *Engine) publishMinute(t time.Time) {

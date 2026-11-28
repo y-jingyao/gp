@@ -1,6 +1,9 @@
 -- 仿真交易平台 业务库初始化脚本
 -- 对应 fa.md §4.3 数据模型
 
+-- 防止客户端以 latin1 等错误字符集导入，导致中文二次编码
+SET NAMES utf8mb4;
+
 CREATE TABLE IF NOT EXISTS symbols (
     id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     code        VARCHAR(16)  NOT NULL COMMENT '标的代码，如 600519',
