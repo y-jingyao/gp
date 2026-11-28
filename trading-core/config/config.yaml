@@ -1,0 +1,20 @@
+server:
+  port: 8080
+  admin_token: "dev-admin-token"   # 回放管理接口鉴权，生产环境用环境变量覆盖
+
+mysql:
+  dsn: "simtrade:simtrade123@tcp(127.0.0.1:3306)/simtrade?charset=utf8mb4&parseTime=True&loc=Local"
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+replay:
+  csv_dir: "../data/csv"           # 标准化1分钟K线目录（与Python回测共用）
+  default_speed: 1
+
+market:
+  sim_liquidity: true              # 仿真对手盘开关（演示保障，可关闭）
+  sim_seed: 42                     # 确定性伪随机种子，保证结果可复现
+  market_order_freeze_pct: 0.05    # 市价单买入预冻结上浮比例
